@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>單擺實驗室｜週期、阻尼與測量 g</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#101826;color:#edf2f8}
+header,main,footer{max-width:980px;margin:0 auto;padding:12px 14px}
+h1{font-size:1.45rem;margin:.2em 0}
+.sub{color:#b7c6da;font-size:.92rem;line-height:1.55}
+.panel{background:#182338;border:1px solid #2c4066;border-radius:14px;padding:12px;margin:12px 0}
+canvas{width:100%;height:auto;display:block;background:#0c1322;border-radius:12px;touch-action:none}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.grid2{grid-template-columns:1fr}}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:#2563eb;color:#fff;border:1px solid #3b82f6;border-radius:10px;padding:10px 14px;font-size:1rem;cursor:pointer;min-height:44px}
+button[aria-pressed="true"]{background:#f59e0b;color:#1c1c1c;border-color:#f59e0b}
+button.secondary{background:#24365a}
+label{font-size:.92rem;color:#c9d8ee;min-width:7.5em}
+input[type=range]{flex:1;min-width:120px;accent-color:#f59e0b;height:32px}
+input[type=number],select{background:#0c1322;color:#edf2f8;border:1px solid #2c4066;border-radius:8px;padding:8px;font-size:1rem;min-height:44px}
+.val{font-variant-numeric:tabular-nums;color:#ffd968;min-width:6em;text-align:right}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
+.stat{background:#101a2e;border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:1.18rem;color:#ffd968;font-variant-numeric:tabular-nums}
+.stat span{font-size:.8rem;color:#9fb4d0}
+#status{font-size:1.02rem;min-height:1.5em;color:#ffe9a8}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid #2c4066;padding:6px 8px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+small,.note{color:#b7c6da;line-height:1.6;font-size:.9rem}
+footer{color:#93a7c2;font-size:.85rem;line-height:1.6;border-top:1px solid #2c4066}
+h2{font-size:1.1rem;margin:.3em 0}
+</style>
+</head>
+<body>
+<header>
+<h1>🕰️ 單擺實驗室</h1>
+<p class="sub">非線性單擺的真實模擬：運動方程式 θ″ = −(g/L)·sinθ − 阻尼項，以 RK4 積分。比較小角度近似週期與橢圓積分精確週期、觀察阻尼下能量衰減，並用碼錶／光電閘測量週期、由 T²–L 擬合估計重力加速度 g。</p>
+</header>
+<main>
+<section class="panel">
+<canvas id="view" width="880" height="460" aria-label="單擺動畫"></canvas>
+<p id="status" role="status"></p>
+<div class="stats">
+<div class="stat"><b id="st-theta">–</b><span>角度 θ (°)</span></div>
+<div class="stat"><b id="st-omega">–</b><span>角速度 ω (rad/s)</span></div>
+<div class="stat"><b id="st-t0">–</b><span>小角度週期 T₀ (s)</span></div>
+<div class="stat"><b id="st-texact">–</b><span>精確週期 T (s)</span></div>
+<div class="stat"><b id="st-corr">–</b><span>振幅修正 T/T₀</span></div>
+<div class="stat"><b id="st-energy">–</b><span>總能量 E (J)</span></div>
+<div class="stat"><b id="st-time">–</b><span>模擬時間 t (s)</span></div>
+<div class="stat"><b id="st-amp">–</b><span>目前振幅 (°)</span></div>
+</div>
+</section>
+
+<section class="panel">
+<h2>參數</h2>
+<div class="row"><label for="in-L">擺長 L</label><input id="in-L" type="range" min="0.2" max="3" step="0.01" value="1"><span class="val" id="v-L"></span></div>
+<div class="row"><label for="in-m">擺錘質量 m</label><input id="in-m" type="range" min="0.05" max="5" step="0.05" value="0.5"><span class="val" id="v-m"></span></div>
+<div class="row"><label for="in-amp">釋放振幅 θ₀</label><input id="in-amp" type="range" min="1" max="170" step="1" value="30"><span class="val" id="v-amp"></span></div>
+<div class="row" role="group" aria-label="重力預設">
+<label>重力 g</label>
+<button class="secondary g-preset" data-g="9.81" aria-pressed="true">地球 9.81</button>
+<button class="secondary g-preset" data-g="1.62" aria-pressed="false">月球 1.62</button>
+<button class="secondary g-preset" data-g="3.71" aria-pressed="false">火星 3.71</button>
+<button class="secondary g-preset" data-g="24.79" aria-pressed="false">木星 24.79</button>
+</div>
+<div class="row"><label for="in-g">自訂 g</label><input id="in-g" type="range" min="0.5" max="30" step="0.01" value="9.81"><span class="val" id="v-g"></span></div>
+<div class="row"><label for="in-damp-type">阻尼模型</label>
+<select id="in-damp-type">
+<option value="none">無阻尼</option>
+<option value="linear" selected>線性阻尼 −γ·ω</option>
+<option value="quadratic">二次阻力 −β·ω|ω|</option>
+</select>
+<input id="in-damp" type="range" min="0" max="0.5" step="0.005" value="0.02"><span class="val" id="v-damp"></span></div>
+<div class="row">
+<button id="btn-release">▶ 釋放（重置）</button>
+<button id="btn-pause" class="secondary" aria-pressed="false">⏸ 暫停</button>
+<label for="in-speed" style="min-width:auto">速度</label>
+<select id="in-speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+<p class="note">注意：在理想單擺中週期與質量無關——改變 m 只改變能量，不改變週期。本頁阻尼係數是角方程式中的有效係數（γ 單位 1/s、β 無因次），同樣與質量無關，這是簡化：真實空氣阻力造成的減速會隨擺錘質量與形狀而變。擺繩視為無質量、不可伸長，擺錘視為質點。</p>
+</section>
+
+<section class="panel">
+<h2>圖表</h2>
+<div class="grid2">
+<div><p class="note">角度–時間 θ(t)</p><canvas id="chart-angle" width="430" height="240"></canvas></div>
+<div><p class="note">相圖（θ 對 ω）</p><canvas id="chart-phase" width="430" height="240"></canvas></div>
+<div><p class="note">週期比 T/T₀ 對振幅（精確橢圓積分 vs 小角度近似）</p><canvas id="chart-period" width="430" height="240"></canvas></div>
+<div><p class="note">能量–時間（動能／位能／總能量）</p><canvas id="chart-energy" width="430" height="240"></canvas></div>
+</div>
+</section>
+
+<section class="panel">
+<h2>測量工具</h2>
+<p class="note">光電閘：擺錘每次以正方向通過最低點（θ=0、ω&gt;0）時自動記錄時刻（含 σ=1 ms 的儀器抖動），由相鄰兩次通過的時間差得到週期。</p>
+<div class="stats">
+<div class="stat"><b id="st-gate-count">0</b><span>光電閘通過次數</span></div>
+<div class="stat"><b id="st-gate-period">–</b><span>光電閘測得週期 (s)</span></div>
+</div>
+<p class="note">碼錶（手動）：按下開始／停止時，各加入 σ=0.15 s 的人類反應誤差（高斯分布），所以手測結果會與真值有落差——這正是實驗課要測多個週期再平均的原因。</p>
+<div class="row">
+<button id="btn-sw" class="secondary">⏱ 碼錶開始</button>
+<span class="val" id="sw-display" style="text-align:left">–</span>
+</div>
+<div class="row">
+<label for="in-cycles" style="min-width:auto">自動測量週期數 N</label>
+<input id="in-cycles" type="number" min="1" max="100" step="1" value="10" style="width:6em">
+<button id="btn-measure">模擬碼錶測 N 個週期</button>
+<button id="btn-record" class="secondary">把目前 (L, T) 加入數據表</button>
+</div>
+<p id="measure-out" class="note" role="status"></p>
+<h2>由 T²–L 擬合估計 g</h2>
+<p class="note">小角度下 T² = (4π²/g)·L。以多個擺長測週期、對 T² 對 L 做線性迴歸，斜率即 4π²/g。若振幅不小，精確週期比 T₀ 長，擬合出的 g 會偏低；下方同時給出振幅修正後的 g（乘上 (T/T₀)²）。「自動收集」會在 6 個擺長下各模擬一次 N 週期碼錶測量（含反應誤差）。</p>
+<div class="row">
+<button id="btn-collect">自動收集 6 個擺長的數據</button>
+<button id="btn-fit" class="secondary">擬合估計 g</button>
+<button id="btn-clear" class="secondary">清除數據</button>
+</div>
+<table aria-label="測量數據表">
+<thead><tr><th>L (m)</th><th>T 測量 (s)</th><th>T² (s²)</th><th>來源</th></tr></thead>
+<tbody id="data-body"></tbody>
+</table>
+<p id="fit-out" class="note" role="status"></p>
+</section>
+
+<section class="panel">
+<h2>模型說明與簡化</h2>
+<p class="note">精確週期 T = 4·√(L/g)·K(k)，其中 k = sin(θ₀/2)，K 為第一類完全橢圓積分（以算術–幾何平均 AGM 計算）。小角度近似 T₀ = 2π√(L/g) 只在 θ₀ 很小時準確：θ₀=30° 時 T 已比 T₀ 長約 1.7%，90° 時長約 18%，接近 180° 時週期趨近無限大（擺錘在最高點附近停留極久）。積分採 RK4、步長 ≤2 ms。簡化之處：擺繩無質量不可伸長、擺錘為質點、阻尼係數為有效值且與質量無關、未計支點摩擦的庫侖型（乾摩擦）分量、g 在擺動範圍內視為常數。測量誤差為模擬的高斯誤差（碼錶反應 σ=0.15 s、光電閘抖動 σ=1 ms），非真實儀器規格。</p>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為教育用途的物理模擬，數值經簡化與理想化，不能取代真實實驗量測；行星重力值為約略的表面重力。內容僅供學習參考。</p>
+</footer>
+<script>
+"use strict";
+(function(){
+var DEG=Math.PI/180;
+function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+function el(id){return document.getElementById(id);}
+
+/* seeded RNG (mulberry32) so measurement-error simulations are reproducible */
+var rngState=123456789;
+function setSeed(s){rngState=(s>>>0)||1;}
+function rand(){rngState|=0;rngState=(rngState+0x6D2B79F5)|0;var t=Math.imul(rngState^(rngState>>>15),1|rngState);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;}
+function gauss(){var u=0,v=0;while(u===0)u=rand();while(v===0)v=rand();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+var GRAVITY={earth:9.81,moon:1.62,mars:3.71,jupiter:24.79};
+var params={L:1,m:0.5,ampDeg:30,g:9.81,dampType:"linear",damp:0.02};
+var state={theta:30*DEG,omega:0,t:0,running:true,amp:30*DEG};
+var history=[];            /* {t,theta,omega,ke,pe,e} */
+var gateTimes=[];          /* photogate timestamps incl. jitter */
+var gateTrue=[];           /* true crossing times */
+var dataPoints=[];         /* {L,T,source} */
+var lastMeasure=null;
+var sw={running:false,startTrue:0,startErr:0,display:null};
+var GATE_SIGMA=0.001, SW_SIGMA=0.15;
+
+/* ---- physics core ---- */
+function accel(theta,omega,p){
+  p=p||params;
+  var a=-(p.g/p.L)*Math.sin(theta);
+  if(p.dampType==="linear") a-=p.damp*omega;
+  else if(p.dampType==="quadratic") a-=p.damp*omega*Math.abs(omega);
+  return a;
+}
+function rk4Step(h){
+  var th=state.theta,om=state.omega;
+  var k1t=om,              k1o=accel(th,om);
+  var k2t=om+0.5*h*k1o,    k2o=accel(th+0.5*h*k1t,om+0.5*h*k1o);
+  var k3t=om+0.5*h*k2o,    k3o=accel(th+0.5*h*k2t,om+0.5*h*k2o);
+  var k4t=om+h*k3o,        k4o=accel(th+h*k3t,om+h*k3o);
+  var prevTheta=th,prevT=state.t;
+  state.theta=th+h*(k1t+2*k2t+2*k3t+k4t)/6;
+  state.omega=om+h*(k1o+2*k2o+2*k3o+k4o)/6;
+  state.t+=h;
+  /* photogate: crossing theta=0 with omega>0 */
+  if(prevTheta<0&&state.theta>=0&&state.omega>0){
+    var frac=(0-prevTheta)/(state.theta-prevTheta);
+    var tc=prevT+frac*h;
+    gateTrue.push(tc);
+    gateTimes.push(tc+gauss()*GATE_SIGMA);
+  }
+  /* track current amplitude from turning points */
+  if(om>0&&state.omega<=0||om<0&&state.omega>=0) state.amp=Math.abs(state.theta);
+}
+function energy(){
+  var v=params.L*state.omega;
+  var ke=0.5*params.m*v*v;
+  var pe=params.m*params.g*params.L*(1-Math.cos(state.theta));
+  return {ke:ke,pe:pe,total:ke+pe};
+}
+function pushHistory(){
+  var e=energy();
+  history.push({t:state.t,theta:state.theta,omega:state.omega,ke:e.ke,pe:e.pe,e:e.total});
+  if(history.length>4000)history.splice(0,history.length-4000);
+}
+function step(dt){
+  if(!(dt>0))return;
+  var n=Math.max(1,Math.ceil(dt/0.002)),h=dt/n;
+  for(var i=0;i<n;i++)rk4Step(h);
+  pushHistory();
+}
+function release(){
+  state.theta=params.ampDeg*DEG;state.omega=0;state.t=0;state.amp=Math.abs(state.theta);
+  state.running=true;history=[];gateTimes=[];gateTrue=[];pushHistory();
+  setStatus("已由 "+params.ampDeg+"° 釋放。");
+  syncPauseBtn();draw();updateReadouts();
+}
+/* complete elliptic integral of the first kind K(k), k = modulus, via AGM */
+function ellipticK(k){
+  k=clamp(Math.abs(k),0,1);
+  if(k>=1)return Infinity;
+  var a=1,b=Math.sqrt(1-k*k);
+  for(var i=0;i<100;i++){
+    var an=0.5*(a+b),bn=Math.sqrt(a*b);
+    a=an;b=bn;
+    if(Math.abs(a-b)<1e-15)break;
+  }
+  return Math.PI/(2*a);
+}
+function periodSmall(L,g){return 2*Math.PI*Math.sqrt(L/g);}
+function periodExact(L,g,ampRad){
+  var k=Math.sin(Math.abs(ampRad)/2);
+  return 4*Math.sqrt(L/g)*ellipticK(k);
+}
+function correctionFactor(ampRad){return periodExact(1,1,ampRad)/periodSmall(1,1);}
+
+/* ---- measurement tools ---- */
+function photogatePeriod(){
+  if(gateTimes.length<2)return null;
+  var diffs=[];
+  for(var i=1;i<gateTimes.length;i++)diffs.push(gateTimes[i]-gateTimes[i-1]);
+  var sum=0;diffs.forEach(function(d){sum+=d;});
+  return sum/diffs.length;
+}
+function measureStopwatch(cycles,sigma){
+  cycles=Math.max(1,Math.round(cycles||10));
+  sigma=(sigma==null?SW_SIGMA:sigma);
+  var trueT=periodExact(params.L,params.g,params.ampDeg*DEG);
+  var errStart=gauss()*sigma,errStop=gauss()*sigma;
+  var duration=cycles*trueT+(errStop-errStart);
+  var res={cycles:cycles,truePeriod:trueT,duration:duration,
+    period:duration/cycles,uncertainty:Math.sqrt(2)*sigma/cycles,
+    errStart:errStart,errStop:errStop,L:params.L};
+  lastMeasure=res;
+  return res;
+}
+function manualStopwatchToggle(){
+  if(!sw.running){
+    sw.running=true;sw.startTrue=state.t;sw.startErr=gauss()*SW_SIGMA;sw.display=null;
+    el("btn-sw").textContent="⏱ 碼錶停止";
+    el("sw-display").textContent="計時中…（反應誤差已加入）";
+  }else{
+    sw.running=false;
+    var stopErr=gauss()*SW_SIGMA;
+    var measured=(state.t+stopErr)-(sw.startTrue+sw.startErr);
+    sw.display={measured:measured,trueElapsed:state.t-sw.startTrue};
+    el("btn-sw").textContent="⏱ 碼錶開始";
+    el("sw-display").textContent="碼錶讀數 "+measured.toFixed(3)+" s（真實經過 "+sw.display.trueElapsed.toFixed(3)+" s）";
+  }
+  return sw.display;
+}
+function addDataPoint(L,T,source){
+  var pt={L:L,T:T,source:source||"手動"};
+  dataPoints.push(pt);renderData();return pt;
+}
+function collectGData(lengths,cycles,sigma){
+  lengths=lengths||[0.3,0.5,0.7,0.9,1.1,1.3];
+  cycles=cycles||10;
+  var savedL=params.L,out=[];
+  lengths.forEach(function(L){
+    params.L=L;
+    var r=measureStopwatch(cycles,sigma);
+    out.push(addDataPoint(L,r.period,"自動碼錶 N="+cycles));
+  });
+  params.L=savedL;
+  return out;
+}
+function fitG(points){
+  points=points||dataPoints;
+  if(points.length<2)return null;
+  var n=points.length,sx=0,sy=0,sxx=0,sxy=0;
+  points.forEach(function(p){var y=p.T*p.T;sx+=p.L;sy+=y;sxx+=p.L*p.L;sxy+=p.L*y;});
+  var denom=n*sxx-sx*sx;
+  if(denom===0)return null;
+  var slope=(n*sxy-sx*sy)/denom,intercept=(sy-slope*sx)/n;
+  var yMean=sy/n,ssTot=0,ssRes=0;
+  points.forEach(function(p){var y=p.T*p.T,pred=slope*p.L+intercept;
+    ssTot+=(y-yMean)*(y-yMean);ssRes+=(y-pred)*(y-pred);});
+  var r2=ssTot>0?1-ssRes/ssTot:1;
+  var corr=correctionFactor(params.ampDeg*DEG);
+  var gRaw=slope>0?4*Math.PI*Math.PI/slope:NaN;
+  return {slope:slope,intercept:intercept,r2:r2,n:n,g:gRaw,
+    gCorrected:gRaw*corr*corr,correction:corr};
+}
+
+/* ---- drawing ---- */
+function ctxOf(id){var c=el(id);if(!c||!c.getContext)return null;try{return c.getContext("2d");}catch(e){return null;}}
+function axes(ctx,w,h){ctx.strokeStyle="#33456b";ctx.lineWidth=1;ctx.beginPath();
+  ctx.moveTo(34,8);ctx.lineTo(34,h-22);ctx.lineTo(w-8,h-22);ctx.stroke();}
+function draw(){
+  var c=el("view"),ctx=ctxOf("view");if(!ctx)return;
+  var w=c.width,h=c.height;
+  ctx.clearRect(0,0,w,h);
+  var px=w/2,py=54,scale=Math.min((h-130),w/2-60)/Math.max(params.L,0.2);
+  var len=params.L*scale;
+  var bx=px+len*Math.sin(state.theta),by=py+len*Math.cos(state.theta);
+  /* trail */
+  ctx.strokeStyle="rgba(245,158,11,.35)";ctx.lineWidth=2;ctx.beginPath();
+  history.slice(-160).forEach(function(p,i){
+    var x=px+len*Math.sin(p.theta),y=py+len*Math.cos(p.theta);
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+  ctx.stroke();
+  /* equilibrium dashed line + photogate marker */
+  ctx.strokeStyle="#33456b";ctx.setLineDash([5,5]);ctx.beginPath();
+  ctx.moveTo(px,py);ctx.lineTo(px,py+len+34);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#22c55e";ctx.fillRect(px-3,py+len-14,6,28);
+  ctx.fillStyle="#9fb4d0";ctx.font="13px sans-serif";ctx.fillText("光電閘",px+8,py+len+4);
+  /* support + rod + bob */
+  ctx.fillStyle="#475569";ctx.fillRect(px-70,py-16,140,10);
+  ctx.strokeStyle="#e2e8f0";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(bx,by);ctx.stroke();
+  var r=13+7*Math.cbrt(params.m);
+  var grad=ctx.createRadialGradient(bx-r/3,by-r/3,2,bx,by,r);
+  grad.addColorStop(0,"#fde68a");grad.addColorStop(1,"#b45309");
+  ctx.fillStyle=grad;ctx.beginPath();ctx.arc(bx,by,r,0,2*Math.PI);ctx.fill();
+  ctx.fillStyle="#c9d8ee";ctx.font="14px sans-serif";
+  ctx.fillText("L = "+params.L.toFixed(2)+" m，θ = "+(state.theta/DEG).toFixed(1)+"°",14,24);
+  drawAngleChart();drawPhaseChart();drawPeriodChart();drawEnergyChart();
+}
+function seriesChart(id,getY,yLabel,color,yMaxFixed){
+  var c=el(id),ctx=ctxOf(id);if(!ctx||history.length<2)return;
+  var w=c.width,h=c.height;ctx.clearRect(0,0,w,h);axes(ctx,w,h);
+  var t1=history[history.length-1].t,t0=Math.max(0,t1-20);
+  var yMax=yMaxFixed||0.001;
+  if(!yMaxFixed)history.forEach(function(p){if(p.t>=t0)yMax=Math.max(yMax,Math.abs(getY(p)));});
+  ctx.strokeStyle="#33456b";ctx.beginPath();
+  var yMid=(h-22+8)/2;ctx.moveTo(34,yMid);ctx.lineTo(w-8,yMid);ctx.stroke();
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();var started=false;
+  history.forEach(function(p){if(p.t<t0)return;
+    var x=34+(w-42)*(p.t-t0)/Math.max(0.001,(t1-t0));
+    var y=yMid-(h/2-24)*clamp(getY(p)/yMax,-1,1);
+    if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);});
+  ctx.stroke();
+  ctx.fillStyle="#9fb4d0";ctx.font="12px sans-serif";
+  ctx.fillText(yLabel+"（±"+yMax.toFixed(2)+"）",38,18);
+  ctx.fillText("t →",w-40,h-6);
+}
+function drawAngleChart(){seriesChart("chart-angle",function(p){return p.theta/DEG;},"θ (°)","#f59e0b");}
+function drawEnergyChart(){
+  var c=el("chart-energy"),ctx=ctxOf("chart-energy");if(!ctx||history.length<2)return;
+  var w=c.width,h=c.height;ctx.clearRect(0,0,w,h);axes(ctx,w,h);
+  var t1=history[history.length-1].t,t0=Math.max(0,t1-20),yMax=0.001;
+  history.forEach(function(p){if(p.t>=t0)yMax=Math.max(yMax,p.e);});
+  [["ke","#38bdf8"],["pe","#a78bfa"],["e","#f59e0b"]].forEach(function(s){
+    ctx.strokeStyle=s[1];ctx.lineWidth=2;ctx.beginPath();var started=false;
+    history.forEach(function(p){if(p.t<t0)return;
+      var x=34+(w-42)*(p.t-t0)/Math.max(0.001,(t1-t0));
+      var y=(h-22)-(h-44)*clamp(p[s[0]]/yMax,0,1);
+      if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);});
+    ctx.stroke();});
+  ctx.font="12px sans-serif";
+  ctx.fillStyle="#38bdf8";ctx.fillText("動能",38,18);
+  ctx.fillStyle="#a78bfa";ctx.fillText("位能",78,18);
+  ctx.fillStyle="#f59e0b";ctx.fillText("總能量（上限 "+yMax.toFixed(2)+" J）",118,18);
+}
+function drawPhaseChart(){
+  var c=el("chart-phase"),ctx=ctxOf("chart-phase");if(!ctx||history.length<2)return;
+  var w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
+  var cx=w/2,cy=h/2,thMax=0.1,omMax=0.1;
+  history.forEach(function(p){thMax=Math.max(thMax,Math.abs(p.theta));omMax=Math.max(omMax,Math.abs(p.omega));});
+  ctx.strokeStyle="#33456b";ctx.beginPath();
+  ctx.moveTo(10,cy);ctx.lineTo(w-10,cy);ctx.moveTo(cx,10);ctx.lineTo(cx,h-10);ctx.stroke();
+  ctx.strokeStyle="#22c55e";ctx.lineWidth=2;ctx.beginPath();
+  history.slice(-1200).forEach(function(p,i){
+    var x=cx+(w/2-16)*p.theta/thMax,y=cy-(h/2-16)*p.omega/omMax;
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+  ctx.stroke();
+  ctx.fillStyle="#9fb4d0";ctx.font="12px sans-serif";
+  ctx.fillText("θ →",w-44,cy-6);ctx.fillText("ω ↑",cx+6,18);
+}
+function drawPeriodChart(){
+  var c=el("chart-period"),ctx=ctxOf("chart-period");if(!ctx)return;
+  var w=c.width,h=c.height;ctx.clearRect(0,0,w,h);axes(ctx,w,h);
+  var yMax=correctionFactor(170*DEG);
+  function X(deg){return 34+(w-42)*deg/180;}
+  function Y(r){return (h-22)-(h-44)*clamp((r-1)/(yMax-1),0,1);}
+  ctx.strokeStyle="#64748b";ctx.setLineDash([5,5]);ctx.beginPath();
+  ctx.moveTo(X(0),Y(1));ctx.lineTo(X(180),Y(1));ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle="#f59e0b";ctx.lineWidth=2;ctx.beginPath();
+  for(var d=0;d<=170;d+=2){var x=X(d),y=Y(correctionFactor(d*DEG));
+    if(d===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}
+  ctx.stroke();
+  var cur=correctionFactor(params.ampDeg*DEG);
+  ctx.fillStyle="#ef4444";ctx.beginPath();
+  ctx.arc(X(params.ampDeg),Y(cur),5,0,2*Math.PI);ctx.fill();
+  ctx.fillStyle="#9fb4d0";ctx.font="12px sans-serif";
+  ctx.fillText("T/T₀（170° 時 "+yMax.toFixed(2)+"）",38,18);
+  ctx.fillText("振幅 (°) →",w-96,h-6);
+  ctx.fillText("目前 "+params.ampDeg+"°：×"+cur.toFixed(3),38,34);
+}
+
+/* ---- UI ---- */
+function setStatus(s){el("status").textContent=s;}
+function fmt(x,d){return (x==null||!isFinite(x))?"–":x.toFixed(d);}
+function updateReadouts(){
+  var t0=periodSmall(params.L,params.g);
+  var te=periodExact(params.L,params.g,params.ampDeg*DEG);
+  el("st-theta").textContent=fmt(state.theta/DEG,1);
+  el("st-omega").textContent=fmt(state.omega,2);
+  el("st-t0").textContent=fmt(t0,3);
+  el("st-texact").textContent=fmt(te,3);
+  el("st-corr").textContent=fmt(te/t0,4);
+  el("st-energy").textContent=fmt(energy().total,3);
+  el("st-time").textContent=fmt(state.t,1);
+  el("st-amp").textContent=fmt(state.amp/DEG,1);
+  el("st-gate-count").textContent=String(gateTimes.length);
+  el("st-gate-period").textContent=fmt(photogatePeriod(),4);
+  el("v-L").textContent=params.L.toFixed(2)+" m";
+  el("v-m").textContent=params.m.toFixed(2)+" kg";
+  el("v-amp").textContent=params.ampDeg+"°";
+  el("v-g").textContent=params.g.toFixed(2)+" m/s²";
+  el("v-damp").textContent=params.dampType==="none"?"—":params.damp.toFixed(3);
+}
+function renderData(){
+  var tb=el("data-body");tb.innerHTML="";
+  dataPoints.forEach(function(p){
+    var tr=document.createElement("tr");
+    [p.L.toFixed(2),p.T.toFixed(4),(p.T*p.T).toFixed(4),p.source].forEach(function(txt){
+      var td=document.createElement("td");td.textContent=txt;tr.appendChild(td);});
+    tb.appendChild(tr);
+  });
+}
+function syncPauseBtn(){
+  el("btn-pause").setAttribute("aria-pressed",state.running?"false":"true");
+  el("btn-pause").textContent=state.running?"⏸ 暫停":"▶ 繼續";
+}
+function setParams(patch){
+  Object.keys(patch).forEach(function(k){params[k]=patch[k];});
+  el("in-L").value=params.L;el("in-m").value=params.m;
+  el("in-amp").value=params.ampDeg;el("in-g").value=params.g;
+  el("in-damp-type").value=params.dampType;el("in-damp").value=params.damp;
+  updateReadouts();draw();
+}
+el("in-L").addEventListener("input",function(e){params.L=parseFloat(e.target.value);updateReadouts();draw();});
+el("in-m").addEventListener("input",function(e){params.m=parseFloat(e.target.value);updateReadouts();draw();});
+el("in-amp").addEventListener("input",function(e){params.ampDeg=parseFloat(e.target.value);updateReadouts();draw();});
+el("in-g").addEventListener("input",function(e){
+  params.g=parseFloat(e.target.value);
+  document.querySelectorAll(".g-preset").forEach(function(b){
+    b.setAttribute("aria-pressed",Math.abs(parseFloat(b.dataset.g)-params.g)<1e-9?"true":"false");});
+  updateReadouts();draw();});
+document.querySelectorAll(".g-preset").forEach(function(b){
+  b.addEventListener("click",function(){
+    params.g=parseFloat(b.dataset.g);el("in-g").value=params.g;
+    document.querySelectorAll(".g-preset").forEach(function(x){
+      x.setAttribute("aria-pressed",x===b?"true":"false");});
+    updateReadouts();draw();});});
+el("in-damp-type").addEventListener("change",function(e){params.dampType=e.target.value;updateReadouts();});
+el("in-damp").addEventListener("input",function(e){params.damp=parseFloat(e.target.value);updateReadouts();});
+el("btn-release").addEventListener("click",release);
+el("btn-pause").addEventListener("click",function(){state.running=!state.running;syncPauseBtn();});
+el("btn-sw").addEventListener("click",manualStopwatchToggle);
+el("btn-measure").addEventListener("click",function(){
+  var n=parseInt(el("in-cycles").value,10)||10;
+  var r=measureStopwatch(n);
+  el("measure-out").textContent="碼錶測 "+r.cycles+" 個週期：總時間 "+r.duration.toFixed(3)+
+    " s → T = "+r.period.toFixed(4)+" ± "+r.uncertainty.toFixed(4)+
+    " s（真值 "+r.truePeriod.toFixed(4)+" s，L="+r.L.toFixed(2)+" m）。";
+});
+el("btn-record").addEventListener("click",function(){
+  var n=parseInt(el("in-cycles").value,10)||10;
+  var r=(lastMeasure&&Math.abs(lastMeasure.L-params.L)<1e-9)?lastMeasure:measureStopwatch(n);
+  addDataPoint(params.L,r.period,"碼錶 N="+r.cycles);
+  el("measure-out").textContent="已加入數據：L="+params.L.toFixed(2)+" m，T="+r.period.toFixed(4)+" s。";
+});
+el("btn-collect").addEventListener("click",function(){
+  var n=parseInt(el("in-cycles").value,10)||10;
+  collectGData(null,n);
+  el("fit-out").textContent="已收集 6 個擺長的數據（每點測 "+n+" 個週期），按「擬合估計 g」看結果。";
+});
+el("btn-fit").addEventListener("click",function(){
+  var f=fitG();
+  if(!f){el("fit-out").textContent="數據不足：至少需要 2 個不同擺長的數據點。";return;}
+  el("fit-out").textContent="T²–L 迴歸：斜率 "+f.slope.toFixed(4)+" s²/m，截距 "+
+    f.intercept.toFixed(4)+" s²，R²="+f.r2.toFixed(4)+"（n="+f.n+"）→ g ≈ "+
+    f.g.toFixed(3)+" m/s²；振幅修正（×"+(f.correction*f.correction).toFixed(4)+"）後 g ≈ "+
+    f.gCorrected.toFixed(3)+" m/s²（目前設定 g="+params.g.toFixed(2)+"）。";
+});
+el("btn-clear").addEventListener("click",function(){
+  dataPoints=[];renderData();el("fit-out").textContent="數據已清除。";});
+
+var speed=1;
+el("in-speed").addEventListener("change",function(e){speed=parseFloat(e.target.value)||1;});
+var lastTs=null;
+function frame(ts){
+  if(lastTs!=null&&state.running){
+    var dt=Math.min(0.05,(ts-lastTs)/1000)*speed;
+    if(dt>0)step(dt);
+  }
+  lastTs=ts;draw();updateReadouts();
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+release();
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+
+window.__app={
+  params:params,state:state,history:history,GRAVITY:GRAVITY,
+  get gateTimes(){return gateTimes;},get gateTrue(){return gateTrue;},
+  get dataPoints(){return dataPoints;},get lastMeasure(){return lastMeasure;},
+  accel:accel,step:step,release:release,energy:energy,
+  ellipticK:ellipticK,periodSmall:periodSmall,periodExact:periodExact,
+  correctionFactor:correctionFactor,photogatePeriod:photogatePeriod,
+  measureStopwatch:measureStopwatch,manualStopwatchToggle:manualStopwatchToggle,
+  addDataPoint:addDataPoint,collectGData:collectGData,fitG:fitG,
+  setParams:setParams,setSeed:setSeed,gauss:gauss,rand:rand,
+  GATE_SIGMA:GATE_SIGMA,SW_SIGMA:SW_SIGMA
+};
+})();
+</script>
+</body>
+</html>
